@@ -1,0 +1,1 @@
+{ "name": "plan-gate", "version": "0.1.0", "description": "Review the file-tree plan before AI writes code: approve nodes, block unplanned edits, watch the build live.", "types": "./types/index.d.ts" }

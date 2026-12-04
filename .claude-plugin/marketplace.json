@@ -1,0 +1,6 @@
+{
+  "name": "plan-gate",
+  "description": "Review the file-tree plan before AI writes code: approve nodes, block unplanned edits, watch the build live.",
+  "owner": { "name": "Plan Gate contributors" },
+  "plugins": [{ "name": "plan-gate", "source": "./" }]
+}
