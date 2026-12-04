@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ENTRY_MAX_AGE, applyAction, chatLines, finishRun, isAlive, isApproval, mergePlan, parseActions, parseEntry, regEntry, registryDir, stateDir, viewerPort } from './bridge'
+import { ENTRY_MAX_AGE, activeBatch, applyAction, isQueuedRun, chatLines, finishRun, isAlive, isApproval, markChanged, mergePlan, parseActions, parseEntry, regEntry, registryDir, stateDir, viewerPort } from './bridge'
 
 const node = (path: string, phase: 'proposed' | 'approved' | 'building' | 'done', risk: 'low' | 'medium' | 'high' = 'low') => ({
   path,
@@ -96,7 +96,7 @@ test('a finished turn ends the run, but only once Claude has started editing', (
   const writing = { ...plan(), run: 'running' as const, nodes: [node('a.ts', 'building'), node('b.ts', 'approved')] }
   const done = finishRun(writing)
   expect(done.run).toBeUndefined()
-  expect(phases(done)).toEqual(['done', 'approved'])
+  expect(phases(done)).toEqual(['done', 'proposed']) // b.ts was never started, so it waits for approval again
   const notRunning = plan()
   expect(finishRun(notRunning)).toBe(notRunning)
 })
@@ -200,6 +200,49 @@ test('a queued ask comes back for approval once its file is written', () => {
   const done = finishRun(s)
   expect(done.nodes.map(n => [n.phase, n.mark])).toEqual([['proposed', 'again'], ['done', undefined]])
   expect(done.nodes[0]).toMatchObject({ intent: 'also add a limiter', queued: undefined }) // the ask is now the file's intent
+})
+
+test('each Approve is a run: files share a number, a later Approve gets the next, the oldest running run is active', () => {
+  const first = applyAction(roundOf(node('a.ts', 'proposed'), node('b.ts', 'proposed'), node('c.ts', 'proposed')), { type: 'approveBuild', paths: ['a.ts', 'b.ts'] }).state
+  expect(first.nodes.map(n => n.batch)).toEqual([1, 1, undefined])
+  expect(activeBatch(first.nodes)).toBe(1)
+  const second = applyAction(first, { type: 'approveBuild', paths: ['c.ts'] }).state
+  expect(second.nodes.map(n => n.batch)).toEqual([1, 1, 2]) // the first run keeps its number
+  expect(second.nodes.map(n => isQueuedRun(second.nodes, n))).toEqual([false, false, true]) // only the later run queues
+  const afterFirst = { ...second, nodes: second.nodes.map(n => (n.batch === 1 ? { ...n, phase: 'done' as const } : n)) }
+  expect(activeBatch(afterFirst.nodes)).toBe(2) // the later run takes over once the first is done
+  expect(isQueuedRun(afterFirst.nodes, afterFirst.nodes[2] as ReturnType<typeof node>)).toBe(false)
+})
+
+test('a finished run keeps the build on while a later run is waiting', () => {
+  const s = { ...roundOf({ ...node('a.ts', 'building'), batch: 1 } as ReturnType<typeof node>, { ...node('b.ts', 'approved'), batch: 2 } as ReturnType<typeof node>), run: 'running' as const }
+  const done = finishRun(s)
+  expect(done.nodes.map(n => n.phase)).toEqual(['done', 'approved'])
+  expect(done.run).toBe('running')
+})
+
+test('a run ends cleanly when every file is already done, and unstarted files of a later run stay approved', () => {
+  const allDone = { ...roundOf(node('a.ts', 'done'), node('b.ts', 'done')), run: 'running' as const }
+  expect(finishRun(allDone).run).toBeUndefined()
+  const s = { ...roundOf({ ...node('a.ts', 'building'), batch: 1 } as ReturnType<typeof node>, { ...node('b.ts', 'approved'), batch: 1 } as ReturnType<typeof node>, { ...node('c.ts', 'approved'), batch: 2 } as ReturnType<typeof node>), run: 'running' as const }
+  const done = finishRun(s)
+  expect(phases(done)).toEqual(['done', 'proposed', 'approved']) // same run unstarted: waits again; later run: stays
+  expect(done.nodes[1]?.batch).toBeUndefined()
+})
+
+test('markChanged finishes an approved or building file and keeps a queued one for finishRun', () => {
+  const nodes = [node('a.ts', 'approved'), node('b.ts', 'building'), { ...node('c.ts', 'building'), mark: 'queued' } as ReturnType<typeof node>, node('d.ts', 'proposed')]
+  const out = markChanged(nodes, p => p !== 'd.ts', 'did it')
+  expect(out.map(n => n.phase)).toEqual(['done', 'done', 'building', 'proposed'])
+  expect(out[2]?.did).toBe('did it')
+})
+
+test('dependsOn survives a merge, and an undone approval loses its run number', () => {
+  const dep = { ...node('b.ts', 'proposed'), dependsOn: ['a.ts'] } as ReturnType<typeof node>
+  const { state } = mergePlan(roundOf(node('a.ts', 'approved')), 'g', [dep])
+  expect((state.nodes.at(-1) as { dependsOn?: string[] }).dependsOn).toEqual(['a.ts'])
+  const undone = applyAction(roundOf({ ...node('a.ts', 'approved'), batch: 3 } as ReturnType<typeof node>), { type: 'unapproveAll' }).state
+  expect(undone.nodes[0]?.batch).toBeUndefined()
 })
 
 test('an approval already in the plan survives, and a finished round is replaced', () => {

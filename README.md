@@ -35,17 +35,17 @@ Answer `y` to add the marketplace, then choose a scope. In the desktop app, wher
 | Dot | Meaning |
 |---|---|
 | ○ | Waiting for your review |
-| ● green | Approved, Claude may write it |
-| ● orange, pulsing | Claude is writing it now |
-| ◷ | Queued: approved and waiting behind the current file, or a file being written that has another change waiting after it |
-| ↻ | Another change to a file Claude already wrote, waiting for your approval |
+| ● orange, pulsing | In this run: every file you approved in one click shows it at once, whether Claude is writing it now or a moment later |
+| clock icon | Waiting for a file it depends on. Claude lists those dependencies in the plan, and the file switches to the dot when they are written |
+| Queued (label) | In a later run: you approved more while a run was still going, so this starts when the current run ends. The side panel's Queued tab says what is waiting |
+| v2 tag | Another change to a file Claude already wrote, waiting for your approval |
 | ✓ | Written by Claude |
 | ⊘ | Blocked: Claude tried to edit a file that is not in the plan |
 
 ## While Claude is building
 
 - A new proposal **merges** into the current round. Approved, building and done files are never wiped. New files appear as waiting, and a file proposed again after it was written goes back to waiting. The plan is only replaced once every file is done.
-- **Approve** and **Pause** are both available during a run. Approved files start after Claude finishes the current one. Paused blocks every edit until you resume.
+- **Approve** and **Pause** are both available during a run. Files you approve during a run are a later run: they show Queued and start when the current run ends. Paused blocks every edit until you resume.
 - Typing `approve` or `approved` (a short message, up to six words, no question mark and no "but" or "wait") approves everything waiting. Longer messages are just conversation.
 
 ## Automatic checks

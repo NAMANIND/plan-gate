@@ -58,20 +58,59 @@ const buildPrompt = (paths: string[]) =>
   `[plan-gate] Build these approved files now: ${paths.map(p => clip(p, 200)).join(', ')}. Before each edit call plan_note with a one-line why. After each file is written, call plan_changed with one or two plain sentences on what you changed in it. Stay inside the plan; if you need another file, stop and ask. When they are all written, stop and say so.`
 
 // Claude finished its turn during a run: the run is over and what it wrote counts as done.
-// Only once it has really started editing, so a turn that was already running when Build was clicked does not end it.
+// Only once it has really started editing, so a turn that was already running when Approve was clicked does not end it.
+// (If every file is already done, because Claude reported each one, the run ends too.)
 export function finishRun(s: PlanState): PlanState {
-  if (s.run !== 'running' || !s.nodes.some(n => n.phase === 'building')) return s
-  // A file with a queued ask is written, then goes straight back to waiting for that ask to be approved.
+  if (s.run !== 'running') return s
+  const building = s.nodes.filter(n => n.phase === 'building')
+  if (building.length === 0 && s.nodes.some(n => n.phase === 'approved')) return s
+  // A later run that was approved while this one was going is still to come, so the build stays on for it.
+  const doneBatch = Math.max(0, ...building.map(n => n.batch ?? 0))
+  const isLater = (n: PlanNode) => n.phase === 'approved' && n.batch !== undefined && doneBatch > 0 && n.batch > doneBatch
   return {
     ...s,
-    run: undefined,
+    run: s.nodes.some(isLater) ? ('running' as const) : undefined,
     nodes: s.nodes.map(n => {
+      // An approved file of this run that Claude never started goes back to waiting, so Approve shows again.
+      if (n.phase === 'approved') return isLater(n) ? n : { ...n, phase: 'proposed' as const, mark: undefined, batch: undefined }
       if (n.phase !== 'building') return n
       if (n.mark !== 'queued') return { ...n, phase: 'done' as const }
-      // The queued ask takes over as the file's intent, and the file waits for approval again.
-      return { ...n, phase: 'proposed' as const, mark: 'again' as const, intent: n.queued || n.intent, queued: undefined }
+      // A file with a queued ask is written, then goes straight back to waiting for that ask to be approved.
+      return { ...n, phase: 'proposed' as const, mark: 'again' as const, intent: n.queued || n.intent, queued: undefined, batch: undefined }
     }),
   }
+}
+
+// Claude says it changed a file: that file is done (unless a further ask is queued behind it; finishRun handles that one).
+export function markChanged(nodes: PlanNode[], matches: (path: string) => boolean, summary: string): PlanNode[] {
+  return nodes.map(n => {
+    if (!matches(n.path)) return n
+    const finished = (n.phase === 'approved' || n.phase === 'building') && n.mark !== 'queued'
+    return { ...n, did: String(summary).slice(0, 600), phase: finished ? ('done' as const) : n.phase }
+  })
+}
+
+// Each Approve click is a run, and its files carry that run's number. The oldest run still going is the active one;
+// a file from a later run waits behind it (the viewer shows that as Queued).
+const going = (n: PlanNode) => n.phase === 'approved' || n.phase === 'building'
+export function activeBatch(nodes: PlanNode[]): number | undefined {
+  const b = nodes.filter(n => going(n) && n.batch !== undefined).map(n => n.batch as number)
+  return b.length ? Math.min(...b) : undefined
+}
+export function isQueuedRun(nodes: PlanNode[], n: PlanNode): boolean {
+  const a = activeBatch(nodes)
+  return going(n) && n.batch !== undefined && a !== undefined && n.batch > a
+}
+// Files being started that have no run number yet get the next one.
+function stamp(s: PlanState, nodes: PlanNode[], pick: (n: PlanNode) => boolean): { nodes: PlanNode[]; lastBatch: number | undefined } {
+  const batch = (s.lastBatch ?? 0) + 1
+  let used = false
+  const out = nodes.map(n => {
+    if (!pick(n) || n.batch !== undefined) return n
+    used = true
+    return { ...n, batch }
+  })
+  return { nodes: out, lastBatch: used ? batch : s.lastBatch }
 }
 
 // A new proposal folded into the current round, never wiping it.
@@ -195,7 +234,8 @@ export function applyAction(s: PlanState, a: ViewerAction): Applied {
     case 'build': {
       const paths = (a.paths ?? []).filter(p => s.nodes.some(n => n.path === p && (n.phase === 'approved' || n.phase === 'building')))
       if (paths.length === 0) return { state: s }
-      return { state: { ...s, run: 'running' as const }, prompt: buildPrompt(paths) }
+      const st = stamp(s, s.nodes, n => paths.includes(n.path))
+      return { state: { ...s, nodes: st.nodes, lastBatch: st.lastBatch, run: 'running' as const }, prompt: buildPrompt(paths) }
     }
     case 'pause':
       if (s.run !== 'running') return { state: s }
@@ -216,7 +256,7 @@ export function applyAction(s: PlanState, a: ViewerAction): Applied {
         prompt: '[plan-gate] Stopped by the user. Do not edit any more files; wait for the next instruction.',
       }
     case 'unapproveAll':
-      return { state: { ...s, nodes: s.nodes.map(n => (n.phase === 'approved' ? { ...n, phase: 'proposed' as const } : n)) } }
+      return { state: { ...s, nodes: s.nodes.map(n => (n.phase === 'approved' ? { ...n, phase: 'proposed' as const, batch: undefined } : n)) } }
     case 'commit': {
       const paths = s.nodes.filter(n => n.phase === 'done' && (a.paths ?? []).includes(n.path)).map(n => n.path)
       if (paths.length === 0) return { state: s }
@@ -245,10 +285,12 @@ export function applyAction(s: PlanState, a: ViewerAction): Applied {
       // A file that is not chosen stays waiting.
       const chosen = a.paths && a.paths.length > 0 ? new Set(a.paths) : undefined
       const wanted = (n: PlanState['nodes'][number]) => !chosen || chosen.has(n.path)
-      const nodes = s.nodes.map(n => (n.phase === 'proposed' && wanted(n) ? { ...n, phase: 'approved' as const } : n))
-      const paths = nodes.filter(n => (n.phase === 'approved' || n.phase === 'building') && wanted(n)).map(n => n.path)
+      const approved = s.nodes.map(n => (n.phase === 'proposed' && wanted(n) ? { ...n, phase: 'approved' as const, mark: undefined } : n))
+      const paths = approved.filter(n => (n.phase === 'approved' || n.phase === 'building') && wanted(n)).map(n => n.path)
       if (paths.length === 0) return { state: s }
-      return { state: { ...s, nodes, run: 'running' as const }, prompt: buildPrompt(paths) }
+      // Everything started by this click is one run, with the next run number.
+      const st = stamp(s, approved, n => going(n) && wanted(n))
+      return { state: { ...s, nodes: st.nodes, lastBatch: st.lastBatch, run: 'running' as const }, prompt: buildPrompt(paths) }
     }
     case 'ask': {
       const text = clip(a.text)

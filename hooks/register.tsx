@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { PlanNode, PlanState } from '../types'
-import { VIEWER_PORT, applyAction, hashOf, chatLines, finishRun, isApproval, mergePlan, parseActions, regEntry, registryDir, startViewer, stateDir } from './bridge'
+import { VIEWER_PORT, applyAction, hashOf, chatLines, finishRun, isApproval, markChanged, mergePlan, parseActions, regEntry, registryDir, startViewer, stateDir } from './bridge'
 import { maxRisk, riskFloor, similarFiles, symbolsIn } from './hints'
 import type { Applied } from './bridge'
 
@@ -128,7 +128,7 @@ const find = (s: PlanState, file: string) => {
 const RISK = { low: 'green', medium: 'yellow', high: 'red' } as const
 const MARK = { new: '+', modify: '~', delete: '-' } as const
 
-const GUIDE = `Plan gate: when the user runs /plangate or asks to plan, do NOT edit files first. Call mcp__plan-gate__propose_plan with every file you intend to create, modify or delete (path, change, intent = why this file and why here, risk, reuse = closest existing code and why you are not reusing it, signatures = public contracts). The user reviews and approves nodes in a pane; revise with propose_plan again if they push back. While a plan is active you may only Edit/Write approved files; before editing one, call mcp__plan-gate__plan_note with a one-line why. A denied edit means you must ask the user, not work around it. When a message starts with [plan-gate] Question, answer briefly in chat and also call mcp__plan-gate__plan_reply with the same answer. After you finish writing a file, call mcp__plan-gate__plan_changed with one or two plain sentences on what you changed in it.`
+const GUIDE = `Plan gate: when the user runs /plangate or asks to plan, do NOT edit files first. Call mcp__plan-gate__propose_plan with every file you intend to create, modify or delete (path, change, intent = why this file and why here, risk, reuse = closest existing code and why you are not reusing it, signatures = public contracts, dependsOn = paths of other files in this plan that must be written before this one, if any). The user reviews and approves nodes in a pane; revise with propose_plan again if they push back. While a plan is active you may only Edit/Write approved files; before editing one, call mcp__plan-gate__plan_note with a one-line why. A denied edit means you must ask the user, not work around it. When a message starts with [plan-gate] Question, answer briefly in chat and also call mcp__plan-gate__plan_reply with the same answer. After you finish writing a file, call mcp__plan-gate__plan_changed with one or two plain sentences on what you changed in it.`
 
 // One implementation of /plangate for every route the engine may take to it.
 async function plangate($: any, args: string): Promise<string> {
@@ -174,7 +174,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'plangate', description: 'Plan-gate: review the file tree before AI edits (/plangate off to stop)' })
     await $.tool.register({
       name: 'propose_plan',
-      description: GUIDE + ' Show the user the planned file tree (replaces any current plan) for review before any edit. Each node: path, change(new|modify|delete), intent, risk(low|medium|high), optional reuse and signatures.',
+      description: GUIDE + ' Show the user the planned file tree (replaces any current plan) for review before any edit. Each node: path, change(new|modify|delete), intent, risk(low|medium|high), optional reuse, signatures and dependsOn (paths of files in this plan to write first).',
       isDeferred: false,
       inputSchema: {
         type: 'object',
@@ -193,6 +193,7 @@ export const register: Register = on => {
                 risk: { enum: ['low', 'medium', 'high'] },
                 reuse: { type: 'string' },
                 signatures: { type: 'string' },
+                dependsOn: { type: 'array', items: { type: 'string' } },
               },
             },
           },
@@ -269,7 +270,9 @@ export const register: Register = on => {
       }
       const reasons = floor.why.join(', ')
       const riskNote = risk !== n.risk ? `Raised from ${n.risk}: ${reasons}` : reasons || undefined
-      nodes.push({ ...n, risk, riskNote, hints, phase: 'proposed' as const })
+      // Which other files in this plan must be written first: plain paths only, a short list.
+      const dependsOn = Array.isArray(n.dependsOn) ? n.dependsOn.filter(d => typeof d === 'string' && d.trim()).map(d => d.slice(0, 300)).slice(0, 12) : undefined
+      nodes.push({ ...n, risk, riskNote, hints, dependsOn: dependsOn?.length ? dependsOn : undefined, phase: 'proposed' as const })
     }
     const notes = [
       ...nodes.filter((n, i) => n.risk !== input.nodes[i]?.risk).map(n => `Risk on ${n.path} was raised to ${n.risk}: ${n.riskNote}`),
@@ -315,7 +318,8 @@ export const register: Register = on => {
 
   on('tool.run', { tool: /^mcp__plan-gate__plan_changed$/ }, async ($, e) => {
     const { path, summary } = (e as unknown) as { path: string; summary: string }
-    await upd($, s => ({ ...s, nodes: s.nodes.map(n => (same(n.path, path) ? { ...n, did: String(summary).slice(0, 600) } : n)) }))
+    // Claude reports the file as changed: it is done, and its sentence goes to the viewer's Change tab.
+    await upd($, s => ({ ...s, nodes: markChanged(s.nodes, p => same(p, path), summary) }))
     return { result: 'noted' }
   }).catch(() => ({ result: 'noted' }))
 

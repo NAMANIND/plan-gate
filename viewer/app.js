@@ -86,17 +86,40 @@
     done: { g: '✓', t: 'Written by Claude' },
     blocked: { g: '⊘', t: 'Blocked: not in the plan' }
   }
-  // One dot says everything about a file's state. A clock means it is queued behind work already going on:
-  // an approved file waiting its turn, or a file being written that has another change waiting after it.
-  function anyBuilding() { return Object.keys(CH).some(function (k) { return CH[k].phase === 'building' }) }
+  // One dot says where a file stands. Three ideas, kept apart:
+  //  - in this run: every approved or building file of the run Claude is on shows the in-progress dot at once;
+  //  - waiting on a file: a clock icon, for a file whose dependency is not written yet;
+  //  - Queued (a word): only for a file in a later run than the active one, or one with a further ask waiting behind it.
+  var CLOCK = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.3 1.4"/></svg>'
+  // A small v2 badge: this file was written, and another change to it is waiting.
+  var V2 = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="3.2" width="13" height="9.6" rx="2.4" stroke-width="1.5"/><path d="M4.2 6.1l1.5 3.8 1.5-3.8" stroke-width="1.4"/><path d="M8.9 6.9a1.3 1.3 0 0 1 2.4.7c0 1-1.2 1.4-2.4 2.3h2.6" stroke-width="1.4"/></svg>'
+  function goingNode(n) { return n.phase === 'approved' || n.phase === 'building' }
+  function activeRun() {
+    var b = S.nodes.filter(function (n) { return goingNode(n) && typeof n.batch === 'number' }).map(function (n) { return n.batch })
+    return b.length ? Math.min.apply(null, b) : undefined
+  }
+  function inLaterRun(n) { var a = activeRun(); return goingNode(n) && typeof n.batch === 'number' && a !== undefined && n.batch > a }
+  function isQueued(c) { return !!(c && c.node && (c.node.mark === 'queued' || inLaterRun(c.node))) }
+  // The files this one needs written first that are not done yet.
+  function waitingOn(c) {
+    if (!c.node || !c.node.dependsOn) return []
+    return c.node.dependsOn.map(function (d) { return resolve(d) }).filter(function (rel) { return CH[rel] && CH[rel].phase !== 'done' && rel !== c.rel })
+  }
   function dotFor(c) {
     var ph = c.phase, mk = c.node && c.node.mark
-    if (ph === 'proposed' && mk === 'again') return { g: '↻', cls: 'again', t: 'Waiting: another change to a file Claude already wrote' }
+    if (ph === 'proposed' && mk === 'again') return { g: V2, cls: 'again', t: 'Waiting: another change to a file Claude already wrote' }
     if (ph === 'proposed' && mk === 'new') return { g: '○', cls: 'proposed', t: 'Waiting for your review: Claude added this file to the plan' }
-    // Queued is a word, not a symbol. A file being written keeps its pulsing dot and gets the word beside it.
-    if (ph === 'building' && mk === 'queued') return { g: '●', cls: 'building', pill: true, t: 'Claude is writing it now, and another change is queued after this' }
-    if (ph === 'approved' && mk === 'queued') return { g: 'Queued', cls: 'queued', t: 'Queued: another change to this file starts after the current pass' }
-    if (ph === 'approved' && S.run === 'running' && anyBuilding()) return { g: 'Queued', cls: 'queued', t: 'Queued: approved, starts after the current file' }
+    if (c.node && goingNode(c.node)) {
+      if (inLaterRun(c.node)) return { g: 'Queued', cls: 'queued', t: 'Queued: approved in a later run, it starts when the current run ends' }
+      var wait = waitingOn(c)
+      if (ph === 'approved' && wait.length && mk !== 'queued') {
+        return { g: CLOCK, cls: 'wait', t: 'Waiting for ' + wait.map(function (r) { return r.split('/').pop() }).join(', ') + ' to be written first' }
+      }
+      return {
+        g: '●', cls: 'building', pill: mk === 'queued',
+        t: (ph === 'building' ? 'Claude is writing it now' : 'In this run: Claude will write it') + (mk === 'queued' ? ', and another change is queued after this' : '')
+      }
+    }
     var s = STATUS[ph] || { g: '·', t: ph }
     return { g: s.g, cls: ph, t: s.t }
   }
@@ -655,7 +678,7 @@
     var T = $('atabs'); T.innerHTML = ''
     // A file Claude is writing or has written opens on its Change tab; the person's own pick for a file wins.
     // A queued file gets a third tab. Proposal and Change keep describing the work that is going on; Queued shows what waits.
-    var queued = !!(c && c.node && (c.node.mark === 'queued' || (c.phase === 'approved' && S.run === 'running' && anyBuilding())))
+    var queued = isQueued(c)
     var tab = ui.aboutPick[ui.file] || (c && c.node && (c.phase === 'building' || c.phase === 'done') ? 'change' : 'proposal')
     if (tab === 'queued' && !queued) tab = 'proposal'
     var tabs = [['proposal', 'Proposal'], ['change', 'Change']]
@@ -667,9 +690,9 @@
     if (tab === 'change') { renderChange(Ab, c); return }
     if (tab === 'queued') {
       var qn = c.node, ask = qn.mark === 'queued' && qn.queued
-      var qs = el('div', 'sec', '<span class="lbl">' + (ask ? 'Queued after this pass' : 'Queued: starts after the current file') + '</span>')
+      var qs = el('div', 'sec', '<span class="lbl">' + (ask ? 'Queued after this pass' : 'Queued: a later run') + '</span>')
       var qt = el('p', ''); qt.textContent = ask ? qn.queued : qn.intent; qs.appendChild(qt)
-      qs.appendChild(el('p', 'hint', ask ? 'It comes back for your approval once this pass is written.' : 'Approved. Claude gets to it when the file it is writing now is done.'))
+      qs.appendChild(el('p', 'hint', ask ? 'It comes back for your approval once this pass is written.' : 'Approved in a later run. Claude starts it when the current run has finished.'))
       Ab.appendChild(qs)
       return
     }
@@ -787,7 +810,7 @@
       ap.onclick = function () { post({ type: 'approveBuild', paths: ticked.map(function (c) { return c.node.path }) }) }
       A.appendChild(ap)
       var added = waiting.filter(function (c) { return c.node.mark === 'new' }).length
-      if (S.run === 'running') note((added ? 'Claude added ' + added + (added === 1 ? ' file' : ' files') + ' to the plan. ' : '') + 'Approved files start after Claude finishes the current one.')
+      if (S.run === 'running') note((added ? 'Claude added ' + added + (added === 1 ? ' file' : ' files') + ' to the plan. ' : '') + 'What you approve now is a later run: it shows Queued and starts when this run ends.')
       else if (S.run === 'paused') note('Paused. Approved files start when you resume.')
       else note('Tick the files that are fine. Claude starts on them straight away; unticked files stay waiting.')
     }
@@ -802,10 +825,10 @@
     } else if (waiting.length) {
       // the Approve block above is the whole story
     } else if (ready.length) {
-      var pb = el('button', 'btn p', '▶ Build ' + ready.length + (ready.length === 1 ? ' file' : ' files'))
+      // Approved files with nothing running: a run that stopped part way. One button starts Claude on them again.
+      var pb = el('button', 'btn p wide', '▶ Run again (' + ready.length + ')')
       pb.onclick = function () { post({ type: 'build', paths: ready.map(function (c) { return c.node.path }) }) }; A.appendChild(pb)
-      var ua = el('button', 'btn o', 'Undo approval'); ua.onclick = function () { post({ type: 'unapproveAll' }) }; A.appendChild(ua)
-      note('Approved. Nothing is written until you press Build, which sends Claude a message in the chat.')
+      note('Approved, but nothing is running. Run again sends Claude back to these files.')
     } else if (written.length && !cnt.building) {
       if (GIT) {
         var cb = el('button', 'btn p', 'Commit (' + written.length + ')')

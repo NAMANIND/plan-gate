@@ -367,6 +367,13 @@ setInterval(() => {
   for (const c of sessions.values()) for (const res of c.clients) res.write(': ping\n\n')
 }, 25000).unref()
 
+// The tab icon: a door frame with the door swung slightly open, a warm light in the opening.
+const ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+  '<rect x="5" y="2" width="22" height="28" rx="1.5" fill="#F2D6A2" stroke="#2B2926" stroke-width="2.6"/>' +
+  '<polygon points="5.8,2.8 19,6.6 19,25.4 5.8,29.2" fill="#C15F3C" stroke="#2B2926" stroke-width="1.4" stroke-linejoin="round"/>' +
+  '<circle cx="16" cy="16.5" r="1.4" fill="#FAF9F5"/></svg>'
+
 // ---- http ----
 const send = (res, code, body, type = 'application/json') => {
   res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' })
@@ -379,6 +386,11 @@ const server = http.createServer((req, res) => {
 
   // Another chat asks this before deciding whether to start a viewer of its own.
   if (url.pathname === '/ping') return send(res, 200, { app: 'plan-gate-viewer' })
+  // Browsers ask for the icon on their own, with no token, so it is served here like the page.
+  if (url.pathname === '/favicon.svg' || url.pathname === '/favicon.ico') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=3600' })
+    return res.end(ICON)
+  }
   if (url.pathname === '/') {
     const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8').replace('__TOKEN__', TOKEN)
     return send(res, 200, html, 'text/html')

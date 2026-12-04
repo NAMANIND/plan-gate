@@ -19,6 +19,10 @@ export type PlanNode = {
   mark?: 'new' | 'again' | 'queued'
   // With mark 'queued': what the further change asks for. It becomes the intent once the current pass is written.
   queued?: string
+  // Paths of other files in the plan that must be written before this one (declared by Claude in the plan).
+  dependsOn?: string[]
+  // The number of the Approve click that started this file. The oldest run still going is the active one.
+  batch?: number
 }
 export type Violation = { id: string; path: string; tool: string }
 // One line of the live "why" feed: what Claude said it was about to do to a file.
@@ -38,6 +42,8 @@ export type PlanState = {
   seen?: number
   // Whether a build is in progress. Paused makes the gate refuse every edit until the person resumes.
   run?: 'running' | 'paused'
+  // The newest run number handed out, so numbers keep counting up.
+  lastBatch?: number
 }
 
 declare module 'claude-code' {
