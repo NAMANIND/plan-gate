@@ -37,6 +37,15 @@ export function parseEntry(text: string): RegEntry | undefined {
   }
 }
 export const isAlive = (e: RegEntry, now: number) => now - e.seen <= ENTRY_MAX_AGE
+// History: a chat that is no longer running stays listed for a week, read-only. A closed chat writes seen 0 and a
+// crashed one just stops updating, so the time of its last real activity (its state file) is passed in too.
+export const HISTORY_MAX_AGE = 7 * 24 * 60 * 60 * 1000
+export const isRecent = (e: RegEntry, now: number, lastActive = 0) => now - Math.max(e.seen, lastActive) <= HISTORY_MAX_AGE
+// 'running' while it keeps writing its entry, 'ended' once it is silent or has said goodbye; undefined when too old to list.
+export function chatStatus(e: RegEntry, now: number, lastActive = 0): 'running' | 'ended' | undefined {
+  if (e.seen > 0 && isAlive(e, now)) return 'running'
+  return isRecent(e, now, lastActive) ? 'ended' : undefined
+}
 
 // A short message the person typed that approves what is waiting: "Approved, go", "approve". Anything longer,
 // a question, or a message with a "but" or "wait" in it is just conversation. The plugin's own messages never count.

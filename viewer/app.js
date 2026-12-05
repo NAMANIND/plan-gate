@@ -41,7 +41,7 @@
   // so each browser tab can show a different chat or project.
   var LASTKEY = 'plan-gate-last-chat'
   var SID = new URLSearchParams(location.search).get('s') || ''
-  if (!SID) { try { SID = localStorage.getItem(LASTKEY) || '' } catch (e) { /* no stored chat */ } }
+  // No ?s= in the address: let the server pick the chat that was most recently active, not a remembered one.
   function withChat(u) { return u + (u.indexOf('?') < 0 ? '?' : '&') + 't=' + TOKEN + (SID ? '&s=' + encodeURIComponent(SID) : '') }
   function api(u, o) {
     return fetch(withChat(u), o).then(function (r) { return r.json() })
@@ -468,6 +468,9 @@
       R.appendChild(nav)
     }
 
+    // "Why?": the reason for this file, right where the decision is made. Only for files that are in the plan.
+    if (c && c.node && !(st && (st.conflict || st.dirty))) R.appendChild(whyCard(c.node))
+
     var acts = el('div', 'rb-act')
     function btn(label, cls, fn, kbd) {
       var b = el('button', 'btn ' + cls); b.type = 'button'; b.textContent = label
@@ -494,6 +497,26 @@
     if (acts.childNodes.length) R.appendChild(acts)
     if (R.childNodes.length) B.appendChild(R)
   }
+  // The card behind "Why?": opens on hover, on keyboard focus, or when clicked (which keeps it open for touch screens).
+  function whyCard(n) {
+    var w = el('div', 'why')
+    var b = el('button', 'whyb', 'Why?'); b.type = 'button'; b.setAttribute('aria-haspopup', 'true')
+    var card = el('div', 'whycard'); card.setAttribute('role', 'tooltip')
+    function row(label, text) {
+      if (!text) return
+      var r = el('div', 'wrow'); r.appendChild(el('b', '', label)); var p = el('p', ''); p.textContent = text; r.appendChild(p); card.appendChild(r)
+    }
+    row('Why this file', n.intent)
+    row('Risk', n.risk ? n.risk.charAt(0).toUpperCase() + n.risk.slice(1) : '')
+    row('Reuse check', n.reuse)
+    if (n.mark === 'queued') row('Asked next', n.queued)
+    if (!card.childNodes.length) row('Why this file', 'No reason was given for this file.')
+    b.onclick = function (e) { e.stopPropagation(); w.classList.toggle('open') }
+    card.onclick = function (e) { e.stopPropagation() }
+    w.appendChild(b); w.appendChild(card)
+    return w
+  }
+  document.addEventListener('click', function () { var o = document.querySelector('.why.open'); if (o) o.classList.remove('open') })
   // Cmd or Ctrl+Enter does the bar's main action (Approve, Save, Add to plan), except while writing to Claude.
   document.addEventListener('keydown', function (e) {
     if (!((e.metaKey || e.ctrlKey) && e.key === 'Enter')) return
@@ -779,8 +802,12 @@
     var cs = Object.keys(CH).map(function (k) { return CH[k] })
     var cnt = { proposed: 0, done: 0, approved: 0, building: 0, blocked: 0 }
     cs.forEach(function (c) { cnt[c.phase] = (cnt[c.phase] || 0) + 1 })
-    $('goal').textContent = S.goal || ''
-    $('gsub').textContent = cs.length ? cs.length + ' files' : ''
+    // The chat's own title leads; the plan's goal is its tooltip. With no title the goal shows, as before.
+    $('goal').textContent = S.title || S.goal || ''
+    $('goal').title = S.title && S.goal ? 'Plan: ' + S.goal : ''
+    // An earlier chat is only to look at: the server refuses saves and approvals, and the page says so.
+    document.body.classList.toggle('ended', !!S.ended)
+    $('gsub').textContent = S.ended ? 'Earlier chat · read-only' : cs.length ? cs.length + ' files' : ''
     $('repo').textContent = REPO || 'Explorer'
     var g = $('gate')
     g.textContent = S.active ? 'Gate on' : 'Gate off'
@@ -962,36 +989,70 @@
     try { history.replaceState(null, '', '?s=' + encodeURIComponent(SID)) } catch (e) { /* address stays */ }
   }
   function renderChats() {
+    // The sidebar is always there, even with one chat, so it is clear which chat and project this page is showing.
     var b = $('chatsw'), p = $('chatpop')
-    b.hidden = CHATS.length < 2
-    $('chatvd').hidden = b.hidden
-    if (b.hidden) { p.classList.remove('open'); return }
     var cur = CHATS.filter(function (x) { return x.id === SID })[0]
-    b.innerHTML = ''
-    b.appendChild(el('span', 'cd ' + chatDot(cur)))
-    var nm = el('span', ''); nm.textContent = cur ? cur.name : 'Chats'; b.appendChild(nm)
-    var others = CHATS.filter(function (x) { return x.id !== SID && x.waiting > 0 }).length
+    // Icon only: the chat's name is in the tooltip and at the top of the sidebar.
+    b.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M6 3v10"/></svg>'
+    b.title = 'Chats' + (cur ? ' · ' + (cur.title || cur.name) : '') + ': running now and the last 7 days'
+    b.setAttribute('aria-label', b.title)
+    if (cur) b.appendChild(el('span', 'cd ' + chatDot(cur)))
+    var others = CHATS.filter(function (x) { return x.id !== SID && !x.ended && x.waiting > 0 }).length
     if (others) b.appendChild(el('span', 'badge', String(others)))
     p.innerHTML = ''
-    p.appendChild(el('h4', '', 'Chats'))
-    CHATS.forEach(function (x) {
-      var row = el('button', 'chatrow' + (x.id === SID ? ' on' : '')); row.type = 'button'
-      row.appendChild(el('span', 'cd ' + chatDot(x)))
-      var t = el('span', 'ct', ''); var a = el('b', ''); a.textContent = x.name; t.appendChild(a)
-      var g = el('small', ''); g.textContent = x.goal || 'No plan yet'; t.appendChild(g)
-      row.appendChild(t)
-      if (x.waiting) row.appendChild(el('span', 'badge', x.waiting + ' to approve'))
-      row.onclick = function () { p.classList.remove('open'); switchChat(x.id) }
-      p.appendChild(row)
-    })
+    function group(title, list, empty) {
+      p.appendChild(el('h4', '', title))
+      if (!list.length) { p.appendChild(el('div', 'chatnone', empty)); return }
+      list.forEach(function (x) {
+        var row = el('button', 'chatrow' + (x.id === SID ? ' on' : '')); row.type = 'button'
+        row.appendChild(el('span', 'cd ' + chatDot(x)))
+        var t = el('span', 'ct', ''); var a = el('b', ''); a.textContent = x.title || x.name; t.appendChild(a)
+        var g = el('small', ''); g.textContent = x.goal || 'No plan yet'; t.appendChild(g)
+        var m = el('small', 'meta'); m.title = x.folder || ''
+        // With a title as the name, the project folder moves down to this line.
+        var pre = x.title ? x.name + ' · ' : ''
+        m.textContent = pre + (x.ended ? ago(x.last) + (x.total ? ' · ' + x.done + '/' + x.total + ' files' : '') : (x.total ? x.done + '/' + x.total + ' files' : 'no plan yet'))
+        t.appendChild(m)
+        row.appendChild(t)
+        if (!x.ended && x.waiting) row.appendChild(el('span', 'badge', x.waiting + ' to approve'))
+        row.onclick = function () { p.classList.remove('open'); switchChat(x.id) }
+        p.appendChild(row)
+      })
+    }
+    group('Running now', CHATS.filter(function (x) { return !x.ended }), 'No chat is running.')
+    var past = CHATS.filter(function (x) { return x.ended })
+    if (past.length) group('Earlier · last 7 days · read-only', past, '')
   }
-  function chatDot(x) { return !x ? '' : x.waiting ? 'cd-wait' : x.running ? 'cd-run' : x.paused ? 'cd-wait' : '' }
+  function ago(t) {
+    var s = Math.max(0, (Date.now() - t) / 1000)
+    if (s < 90) return 'just now'
+    if (s < 5400) return Math.round(s / 60) + ' min ago'
+    if (s < 129600) return Math.round(s / 3600) + ' h ago'
+    return Math.round(s / 86400) + ' days ago'
+  }
+  function chatDot(x) { return !x ? '' : x.ended ? 'cd-end' : x.waiting ? 'cd-wait' : x.running ? 'cd-run' : x.paused ? 'cd-wait' : '' }
   function pollChats() {
     api('/sessions').then(function (d) { if (d && d.chats) { CHATS = d.chats; renderChats() } }).catch(function () {})
   }
-  $('chatsw').onclick = function (e) { e.stopPropagation(); $('chatpop').classList.toggle('open') }
+  // Hover opens the sidebar and moving away closes it after a moment. A click keeps it open (pinned) until the next
+  // click on the button or anywhere outside; touch screens have no hover, so a tap pins it.
+  var chatPinned = false, chatTimer = 0
+  var canHover = window.matchMedia && matchMedia('(hover: hover)').matches
+  function chatOpen(on) { clearTimeout(chatTimer); $('chatpop').classList.toggle('open', on); $('chatsw').setAttribute('aria-expanded', on ? 'true' : 'false') }
+  function chatLeave() { if (chatPinned) return; clearTimeout(chatTimer); chatTimer = setTimeout(function () { chatOpen(false) }, 250) }
+  $('chatsw').onclick = function (e) {
+    e.stopPropagation()
+    chatPinned = !chatPinned || !$('chatpop').classList.contains('open')
+    chatOpen(chatPinned)
+  }
+  if (canHover) {
+    ;['chatsw', 'chatpop'].forEach(function (id) {
+      $(id).addEventListener('mouseenter', function () { chatOpen(true) })
+      $(id).addEventListener('mouseleave', chatLeave)
+    })
+  }
   $('chatpop').onclick = function (e) { e.stopPropagation() }
-  document.addEventListener('click', function () { $('chatpop').classList.remove('open') })
+  document.addEventListener('click', function () { chatPinned = false; chatOpen(false) })
   function switchChat(id) {
     if (id === SID) return
     if (Object.keys(EDIT).some(isDirty) && !window.confirm('Discard your unsaved changes and switch chats?')) return

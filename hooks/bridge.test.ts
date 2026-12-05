@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ENTRY_MAX_AGE, activeBatch, applyAction, isQueuedRun, chatLines, finishRun, isAlive, isApproval, markChanged, mergePlan, parseActions, parseEntry, regEntry, registryDir, stateDir, viewerPort } from './bridge'
+import { ENTRY_MAX_AGE, HISTORY_MAX_AGE, chatStatus, activeBatch, applyAction, isQueuedRun, chatLines, finishRun, isAlive, isApproval, markChanged, mergePlan, parseActions, parseEntry, regEntry, registryDir, stateDir, viewerPort } from './bridge'
 
 const node = (path: string, phase: 'proposed' | 'approved' | 'building' | 'done', risk: 'low' | 'medium' | 'high' = 'low') => ({
   path,
@@ -285,6 +285,18 @@ test('a registry entry round-trips, a bad one is refused, and a silent one is go
 test('only a short typed approval counts as approval', () => {
   for (const ok of ['Approved, go', 'approve', 'approved', 'Approve it.']) expect(isApproval(ok)).toBe(true)
   for (const no of ['I approve of this idea', 'approved but wait', 'approve this?', 'Approved, but only the first two files please', '[plan-gate] Approved', 'go', '']) expect(isApproval(no)).toBe(false)
+})
+
+test('chat history: running, ended for a week, then dropped; a resumed chat is running again', () => {
+  const now = 10 * HISTORY_MAX_AGE
+  const e = (seen: number) => regEntry('s1', '/p/one', 'g', '/tmp/plan-gate-x', seen)
+  expect(chatStatus(e(now - 5000), now)).toBe('running')
+  expect(chatStatus(e(now - 120_000), now)).toBe('ended') // silent two minutes
+  expect(chatStatus(e(0), now, now - 60_000)).toBe('ended') // closed: seen 0, judged by its state file
+  expect(chatStatus(e(0), now, 0)).toBeUndefined() // closed and no sign of activity
+  expect(chatStatus(e(now - HISTORY_MAX_AGE - 1), now)).toBeUndefined() // older than a week
+  expect(chatStatus(e(now - HISTORY_MAX_AGE - 1), now, now - 1000)).toBe('ended') // but its state was touched since
+  expect(chatStatus(e(now - 1000), now, now - 2 * HISTORY_MAX_AGE)).toBe('running') // resumed: same id, fresh entry
 })
 
 test('the state folder is per project and stable', () => {

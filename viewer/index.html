@@ -46,6 +46,29 @@ button:focus-visible,.row:focus-visible,.tab:focus-visible,input:focus-visible,s
 .cd-wait{background:var(--mod)}.cd-run{background:var(--building)}
 .badge{font-size:10px;line-height:1;padding:2px 6px;border-radius:99px;background:var(--sel);color:var(--ink);white-space:nowrap;flex:none}
 .pop.left{left:8px;right:auto;width:300px}
+/* The chat list: a sidebar down the left edge, under the top strip. Running chats first, then a week of earlier ones. */
+#chatpop.pop{position:fixed;left:0;top:35px;bottom:0;width:300px;max-width:88vw;border-radius:0 10px 10px 0;border-left:0;overflow:auto;padding:10px 8px}
+#chatpop h4{padding:0 8px;margin-top:4px}
+#chatpop h4:not(:first-child){margin-top:14px}
+.chatnone{padding:4px 8px 8px;color:var(--mute);font-size:12px}
+.chatrow .ct small.meta{font-size:10.5px;opacity:.85}
+.cd-end{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mute)}
+body.ended .gate,body.ended #xacts{pointer-events:none;opacity:.45}
+/* The Chats button is an icon like the others in the strip; a small dot shows the open chat's state. */
+.chatsw{gap:4px;padding:5px 6px;color:var(--mute)}
+.chatsw:hover,.chatsw[aria-expanded="true"]{background:var(--hover);color:var(--ink)}
+.chatsw svg{display:block}
+/* "Why?" beside Approve: the reason for the file, on hover, focus or click. */
+.why{position:relative;flex:none;display:flex;align-items:center}
+.whyb{border:0;background:none;color:var(--mute);font-size:11.5px;padding:2px 6px;border-radius:5px;cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+.whyb:hover,.why.open .whyb{background:var(--hover);color:var(--ink)}
+.whycard{display:none;position:absolute;right:0;top:100%;z-index:30;width:320px;max-width:calc(100vw - 24px);margin-top:4px;background:var(--win);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px 12px;font-size:12px;line-height:1.5;text-align:left;color:var(--ink)}
+.why:hover .whycard,.why:focus-within .whycard,.why.open .whycard{display:block}
+.whycard::before{content:"";position:absolute;left:0;right:0;top:-6px;height:6px} /* keeps the card open while the pointer crosses the gap */
+.wrow+.wrow{margin-top:8px}
+.wrow b{display:block;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);font-weight:500;margin-bottom:1px}
+.wrow p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:720px){.why{position:static}.whycard{left:8px;right:8px;width:auto;max-width:none}}
 .chatrow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);padding:6px 8px;border-radius:6px;cursor:pointer}
 .chatrow:hover,.chatrow.on{background:var(--hover)}
 .chatrow .ct{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -322,7 +345,7 @@ document.documentElement.dataset.theme=t;if(s.chatOpen===false)document.document
 </head>
 <body>
   <div class="tool">
-    <button class="chatsw" id="chatsw" type="button" hidden aria-haspopup="true" title="Switch chat"></button><span class="vd" id="chatvd"></span>
+    <button class="chatsw" id="chatsw" type="button" aria-haspopup="true" title="Chats: running now and the last 7 days" aria-label="Chats" aria-expanded="false"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M6 3v10"/></svg></button><span class="vd" id="chatvd"></span>
     <div class="pop left" id="chatpop" role="dialog" aria-label="Chats"></div>
     <div class="goal"><span class="goalline" id="goal"></span><small id="gsub"></small></div>
 <span class="vd"></span>

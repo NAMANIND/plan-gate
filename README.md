@@ -60,7 +60,7 @@ When Claude proposes a plan, the plugin checks it before you see it:
 One viewer serves every chat and project. It starts by itself, and if the chat that started it closes, another open chat starts it again. It listens on `127.0.0.1` only, needs a per-run token for everything except the page itself, and never shows `.env` or key files.
 
 - **Explorer, editor, chat.** The left panel is the repo tree or a diff list, the middle is a real editor with tabs and a path row, and the right shows this session's conversation with the open file's proposal and change above it.
-- **Several chats.** With two or more chats open, a switcher in the top strip lists them with a dot for "running" or "needs approval". Each browser tab can show a different chat or project (`?s=` in the address).
+- **Chats sidebar.** The Chats button at the top left opens a sidebar. **Running now** lists every open chat with its project, goal, files done and a dot for "running" or "needs approval". **Earlier** keeps the last 7 days of chats that have closed or gone quiet; opening one shows its final plan read-only, and if that chat is resumed it moves back to Running. With no `?s=` in the address the viewer opens the chat you most recently worked in; each browser tab can show a different chat (`?s=`).
 - **Change tab.** Claude's own sentence about what it changed, then a plain summary worked out from the file (for example "4 lines added, 1 removed"). The Diff view shows the real diff.
 - **Editing.** Type in the editor and press Cmd or Ctrl+S. A save is refused if the file changed on disk after you opened it, so it never overwrites Claude's work. Only existing project files can be saved, never secret files or `.git`.
 - **Settings** (the sliders icon): Light, Dark or System theme, Autosave (on by default, saves 900 ms after you stop typing, only for your own edits), and a button to hide the chat panel. They are kept in your browser only.
@@ -73,7 +73,7 @@ By hand, if it does not start: `node viewer/server.mjs --registry <temp folder>/
 - Only files inside the project folder are gated.
 - The shell guard is a pattern match, not a sandbox.
 - The port is fixed at 1234 and there is no fallback. If another program holds it, the viewer waits a few seconds, then stops with "port 1234 is in use".
-- A chat that has been silent for a minute drops out of the switcher.
+- A chat silent for a minute moves from Running to Earlier; after 7 days it is forgotten.
 - In some builds the `/plangate` command never reached the plugin; the viewer's Gate button is the reliable switch.
 - State lives in your OS temp folder, one folder per chat.
 

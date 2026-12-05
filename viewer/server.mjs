@@ -18,7 +18,8 @@ const arg = (k, d) => {
 const REGISTRY = arg('registry', '')
 const PORT = Number(arg('port', 0))
 const TOKEN = crypto.randomBytes(16).toString('hex')
-const ENTRY_MAX_AGE = 60_000 // a chat silent for longer than this is treated as gone
+const ENTRY_MAX_AGE = 60_000 // a chat silent for longer than this is no longer running (it stays listed as earlier)
+const HISTORY_MAX_AGE = 7 * 24 * 60 * 60 * 1000 // ...for a week, read-only
 
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'coverage', '.DS_Store'])
 const SECRET = /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12)|id_(rsa|ed25519).*|\.npmrc|credentials.*)$/i
@@ -100,12 +101,29 @@ function scanRegistry() {
     } catch {
       e = null
     }
-    if (!e || now - e.seen > ENTRY_MAX_AGE) continue
+    if (!e) continue
+    // running while it keeps writing its entry; ended when silent or closed (seen 0); gone after a week
+    let last = 0
+    try {
+      last = fs.statSync(path.join(e.dir, 'plan.json')).mtimeMs
+    } catch {
+      last = 0
+    }
+    const status = e.seen > 0 && now - e.seen <= ENTRY_MAX_AGE ? 'running' : now - Math.max(e.seen, last) <= HISTORY_MAX_AGE ? 'ended' : ''
+    if (!status) {
+      try {
+        fs.unlinkSync(path.join(REGISTRY, f)) // a week old: forget it
+      } catch {
+        /* already gone */
+      }
+      continue
+    }
     alive.add(e.id)
     const have = sessions.get(e.id)
     if (have) {
       have.seen = e.seen
-      have.goal = e.goal
+      have.ended = status === 'ended'
+      have.goal = e.goal || have.goal
       if (have.ROOT !== safeReal(e.cwd) || have.STATE !== path.join(e.dir, 'plan.json')) dropChat(have)
       else continue
     }
@@ -113,6 +131,7 @@ function scanRegistry() {
       if (!fs.existsSync(e.cwd)) continue
       const c = makeChat({ id: e.id, root: e.cwd, stateFile: path.join(e.dir, 'plan.json'), actionsFile: path.join(e.dir, 'actions.jsonl'), chatFile: path.join(e.dir, 'chat.json') })
       c.seen = e.seen
+      c.ended = status === 'ended'
       c.goal = e.goal
       sessions.set(e.id, c)
       snapshot(c, readState(c))
@@ -129,15 +148,82 @@ function safeReal(p) {
     return ''
   }
 }
+// When this chat's plan or gate state last changed. Every open chat refreshes its registry 'seen' time every few
+// seconds, so that cannot tell which chat the user just worked in; the state file's modified time can.
+function activityOf(c) {
+  try {
+    return fs.statSync(c.STATE).mtimeMs
+  } catch {
+    return 0
+  }
+}
+// The chat's own title (what Claude names it, or the person renamed it to). It is only kept in the chat's transcript, so
+// find that file by chat id and read just the end of it for the newest custom-title line: one field, never the
+// conversation. Cached by the file's size and time; empty if there is no title or anything about this fails.
+const CONFIG = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || '', '.claude')
+const titles = new Map() // chat id -> { file, sig, title }
+function transcriptOf(id) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return ''
+  const base = path.join(CONFIG, 'projects')
+  try {
+    for (const d of fs.readdirSync(base)) {
+      const f = path.join(base, d, id + '.jsonl')
+      if (fs.existsSync(f)) return f
+    }
+  } catch {
+    /* no projects folder */
+  }
+  return ''
+}
+function titleOf(c) {
+  try {
+    let t = titles.get(c.id)
+    if (!t || !t.file || !fs.existsSync(t.file)) {
+      t = { file: transcriptOf(c.id), sig: '', title: '' }
+      titles.set(c.id, t)
+    }
+    if (!t.file) return ''
+    const st = fs.statSync(t.file)
+    const sig = st.size + ':' + st.mtimeMs
+    if (sig === t.sig) return t.title
+    t.sig = sig
+    const len = Math.min(st.size, 256 * 1024)
+    const buf = Buffer.alloc(len)
+    const fd = fs.openSync(t.file, 'r')
+    try {
+      fs.readSync(fd, buf, 0, len, st.size - len)
+    } finally {
+      fs.closeSync(fd)
+    }
+    const lines = buf.toString('utf8').split('\n').filter(l => l.includes('"custom-title"'))
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const j = JSON.parse(lines[i])
+        if (j.type === 'custom-title' && typeof j.customTitle === 'string' && j.customTitle.trim()) return (t.title = j.customTitle.trim().slice(0, 120))
+      } catch {
+        /* a line cut by the read window */
+      }
+    }
+    return t.title
+  } catch {
+    return ''
+  }
+}
 // The chats the page can switch between: one with a plan or the gate on, newest activity first.
 function listChats() {
   return [...sessions.values()]
     .map(c => ({ c, s: readState(c) }))
-    .filter(x => x.s.active || x.s.nodes.length > 0)
-    .sort((a, b) => b.c.seen - a.c.seen)
+    .filter(x => x.s.active || x.s.nodes.length > 0 || (x.c.ended && (x.s.goal || x.c.goal)))
+    .sort((a, b) => (a.c.ended ? 1 : 0) - (b.c.ended ? 1 : 0) || activityOf(b.c) - activityOf(a.c) || b.c.seen - a.c.seen)
     .map(({ c, s }) => ({
       id: c.id,
       name: c.name,
+      folder: c.ROOT,
+      title: titleOf(c),
+      ended: !!c.ended,
+      last: activityOf(c),
+      total: s.nodes.length,
+      done: s.nodes.filter(n => n.phase === 'done').length,
       goal: s.goal || c.goal || '',
       waiting: s.nodes.filter(n => n.phase === 'proposed').length,
       running: s.run === 'running',
@@ -147,6 +233,7 @@ function listChats() {
 function pickChat(url) {
   const id = url.searchParams.get('s')
   if (id) return sessions.get(id) || null
+  // listChats puts running chats before ended ones, then the most recently active first
   return listChats().map(x => sessions.get(x.id))[0] || [...sessions.values()][0] || null
 }
 
@@ -343,7 +430,8 @@ function withContext(ops, ctx = 3) {
 // ---- live state over SSE: each page hears only the chat it is looking at ----
 function pushState(c) {
   const s = readState(c)
-  const json = JSON.stringify(s)
+  // The title and ended flag ride along, so a live update never drops them from the page.
+  const json = JSON.stringify({ ...s, title: titleOf(c), ended: !!c.ended })
   if (json === c.last) return
   c.last = json
   snapshot(c, s)
@@ -403,11 +491,13 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/sessions') return send(res, 200, { chats: listChats() })
   const c = pickChat(url)
   if (!c) return send(res, 404, { error: 'no such chat' })
+  // An earlier chat is only to look at: no saves, no approvals. If that chat is resumed it becomes running again.
+  if (c.ended && req.method === 'POST') return send(res, 409, { error: 'this chat has ended: it is read-only' })
 
   if (url.pathname === '/state') {
     const s = readState(c)
     snapshot(c, s)
-    return send(res, 200, { ...s, chatId: c.id, chatName: c.name })
+    return send(res, 200, { ...s, chatId: c.id, chatName: c.name, title: titleOf(c), ended: !!c.ended })
   }
   if (url.pathname === '/tree') return send(res, 200, { root: c.ROOT, name: path.basename(c.ROOT), tree: walk(c.ROOT, 0, { n: 0 }), git: c.IS_GIT })
   if (url.pathname === '/diff') {
@@ -463,7 +553,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
     c.clients.add(res)
     req.on('close', () => c.clients.delete(res))
-    res.write(`event: state\ndata: ${JSON.stringify(readState(c))}\n\n`)
+    res.write(`event: state\ndata: ${JSON.stringify({ ...readState(c), title: titleOf(c), ended: !!c.ended })}\n\n`)
     res.write(`event: chat\ndata: ${JSON.stringify(readChat(c))}\n\n`)
     return
   }
