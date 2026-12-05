@@ -133,7 +133,7 @@ const GUIDE = `Plan gate: when the user runs /plangate or asks to plan, do NOT e
 // One implementation of /plangate for every route the engine may take to it.
 async function plangate($: any, args: string): Promise<string> {
   const off = args.trim() === 'off'
-  await upd($, s => ({ ...s, active: !off }))
+  await upd($, s => ({ ...s, active: !off, manualOff: off }))
   if (off) return 'Plan gate off.'
   await $.ui.open({ id: PANE, title: 'Plan' })
   await ensureViewer($)
@@ -289,6 +289,9 @@ export const register: Register = on => {
     await ensureViewer($)
     const checks = notes.length ? ` Plugin checks, revise the plan if a duplicate is real: ${notes.join(' | ')}.` : ''
     const kept = merged.length ? ` Merged into the current round, nothing approved was removed: ${merged.join(' ')}` : ''
+    if ((await read($, plan)).manualOff) {
+      return { result: `Plan shown to the user, but the gate is OFF (they turned it off), so nothing is blocked and no approval is needed. Carry on with the work; do not turn the gate back on.${kept}${checks}` }
+    }
     return { result: `Plan shown to the user. Stop and wait: edits stay blocked until they approve nodes. They will reply in chat.${kept}${checks}` }
   })
 
@@ -377,7 +380,7 @@ export const register: Register = on => {
         <Text bold>{s.goal || 'Plan'}</Text>
         <Text dimColor>{done}/{s.nodes.length} done · gate {s.active ? 'ON' : 'off'}</Text>
         {s.viewerUrl && <Text dimColor>viewer: {s.viewerUrl}</Text>}
-        <Button key="gate" label={s.active ? 'Turn gate off' : 'Turn gate on'} onPress={() => upd($, st => ({ ...st, active: !st.active }))} />
+        <Button key="gate" label={s.active ? 'Turn gate off' : 'Turn gate on'} onPress={() => upd($, st => ({ ...st, active: !st.active, manualOff: st.active }))} />
         <Box>
           <Button key="all" label="Approve all" onPress={() => set(n => ({ ...n, phase: 'approved' }), n => n.phase === 'proposed')} />
           <Button key="low" label="Approve low risk" onPress={() => set(n => ({ ...n, phase: 'approved' }), n => n.phase === 'proposed' && n.risk === 'low')} />

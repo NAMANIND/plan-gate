@@ -31,6 +31,8 @@ export type LogEntry = { path: string; why: string }
 export type QaMessage = { role: 'user' | 'claude'; text: string }
 export type PlanState = {
   active: boolean
+  // The person turned the gate off. A new proposal must not switch it back on; only the Gate button or /plangate does.
+  manualOff?: boolean
   goal: string
   nodes: PlanNode[]
   violations: Violation[]

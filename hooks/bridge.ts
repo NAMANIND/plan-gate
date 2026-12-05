@@ -130,8 +130,9 @@ function stamp(s: PlanState, nodes: PlanNode[], pick: (n: PlanNode) => boolean):
 // `incoming` are the checked nodes (all phase 'proposed'). `notes` says what happened, for Claude.
 const key = (p: string) => p.replace(/^\.\//, '')
 export function mergePlan(s: PlanState, goal: string, incoming: PlanNode[]): { state: PlanState; notes: string[] } {
-  const fresh = !s.active || s.nodes.length === 0 || s.nodes.every(n => n.phase === 'done')
-  if (fresh) return { state: { ...s, active: true, goal, violations: [], nodes: incoming.map(n => ({ ...n, mark: undefined })) }, notes: [] }
+  // A gate the person turned off stays off: a proposal is stored for them to look at, never switches enforcement back on.
+  const fresh = (!s.active && !s.manualOff) || s.nodes.length === 0 || s.nodes.every(n => n.phase === 'done')
+  if (fresh) return { state: { ...s, active: s.manualOff ? false : true, goal, violations: [], nodes: incoming.map(n => ({ ...n, mark: undefined })) }, notes: [] }
   const inc = new Map(incoming.map(n => [key(n.path), n]))
   const seen = new Set<string>()
   const notes: string[] = []
@@ -239,7 +240,7 @@ export function applyAction(s: PlanState, a: ViewerAction): Applied {
     case 'rejectViolation':
       return { state: { ...s, violations: s.violations.filter(x => x.id !== a.id) } }
     case 'gate':
-      return { state: { ...s, active: !!a.active } }
+      return { state: { ...s, active: !!a.active, manualOff: !a.active } }
     case 'build': {
       const paths = (a.paths ?? []).filter(p => s.nodes.some(n => n.path === p && (n.phase === 'approved' || n.phase === 'building')))
       if (paths.length === 0) return { state: s }

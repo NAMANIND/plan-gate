@@ -287,6 +287,24 @@ test('only a short typed approval counts as approval', () => {
   for (const no of ['I approve of this idea', 'approved but wait', 'approve this?', 'Approved, but only the first two files please', '[plan-gate] Approved', 'go', '']) expect(isApproval(no)).toBe(false)
 })
 
+test('a gate the person turned off stays off when a plan is proposed', () => {
+  const off = applyAction(plan(), { type: 'gate', active: false }).state
+  expect(off.active).toBe(false)
+  expect(off.manualOff).toBe(true)
+  // proposing while off stores the plan but never switches the gate back on, fresh round or merge
+  const fresh = mergePlan({ ...off, nodes: [] }, 'g', proposal('d.ts')).state
+  expect(fresh.active).toBe(false)
+  expect(fresh.nodes.length).toBe(1)
+  const merged = mergePlan(off, 'g', proposal('d.ts')).state
+  expect(merged.active).toBe(false)
+  expect(merged.nodes.some(n => n.path === 'c.ts' && n.phase === 'approved')).toBe(true) // nothing approved is wiped
+  // turning it on clears the flag; a gate that was never touched still turns on at the first proposal
+  const on = applyAction(off, { type: 'gate', active: true }).state
+  expect(on.active).toBe(true)
+  expect(on.manualOff).toBe(false)
+  expect(mergePlan({ ...plan(), active: false, nodes: [] }, 'g', proposal('e.ts')).state.active).toBe(true)
+})
+
 test('chat history: running, ended for a week, then dropped; a resumed chat is running again', () => {
   const now = 10 * HISTORY_MAX_AGE
   const e = (seen: number) => regEntry('s1', '/p/one', 'g', '/tmp/plan-gate-x', seen)
